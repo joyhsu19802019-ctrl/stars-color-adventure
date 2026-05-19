@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "../../../lib/supabaseClient";
 
@@ -26,37 +29,49 @@ function getStudent(row: ProgressRow) {
   return row.students;
 }
 
-async function getProgressData() {
-  const { data, error } = await supabase
-    .from("game_progress")
-    .select(
+export default function TeacherDisplayPage() {
+  const [progressRows, setProgressRows] = useState<ProgressRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    fetchProgressData();
+  }, []);
+
+  async function fetchProgressData() {
+    setLoading(true);
+    setMessage("");
+
+    const { data, error } = await supabase
+      .from("game_progress")
+      .select(
+        `
+        id,
+        level_name,
+        progress,
+        correct_count,
+        total_count,
+        score,
+        stars,
+        status,
+        students (
+          student_name,
+          team_name
+        )
       `
-      id,
-      level_name,
-      progress,
-      correct_count,
-      total_count,
-      score,
-      stars,
-      status,
-      students (
-        student_name,
-        team_name
       )
-    `
-    )
-    .order("progress", { ascending: false });
+      .order("progress", { ascending: false });
 
-  if (error) {
-    console.error("Supabase error:", error.message);
-    return [];
+    if (error) {
+      console.error("Supabase error:", error.message);
+      setMessage("讀取 Supabase 資料失敗，請檢查 RLS policy 或環境變數。");
+      setProgressRows([]);
+    } else {
+      setProgressRows((data || []) as ProgressRow[]);
+    }
+
+    setLoading(false);
   }
-
-  return (data || []) as ProgressRow[];
-}
-
-export default async function TeacherDisplayPage() {
-  const progressRows = await getProgressData();
 
   const totalStudents = progressRows.length;
 
@@ -92,7 +107,7 @@ export default async function TeacherDisplayPage() {
     <main className="min-h-screen bg-gradient-to-b from-indigo-100 via-sky-100 to-pink-100 p-6">
       <div className="max-w-6xl mx-auto">
         <header className="mb-8 text-center">
-          <div className="flex justify-center gap-3 mb-5">
+          <div className="flex flex-wrap justify-center gap-3 mb-5">
             <Link
               href="/"
               className="bg-white hover:bg-slate-100 text-slate-700 font-bold px-5 py-3 rounded-full shadow"
@@ -101,10 +116,24 @@ export default async function TeacherDisplayPage() {
             </Link>
 
             <Link
+              href="/teacher/students"
+              className="bg-blue-500 hover:bg-blue-600 text-white font-bold px-5 py-3 rounded-full shadow"
+            >
+              學生名單管理
+            </Link>
+
+            <Link
               href="/teacher/attitude"
               className="bg-green-500 hover:bg-green-600 text-white font-bold px-5 py-3 rounded-full shadow"
             >
               態度評分頁
+            </Link>
+
+            <Link
+              href="/teacher/summary"
+              className="bg-pink-500 hover:bg-pink-600 text-white font-bold px-5 py-3 rounded-full shadow"
+            >
+              總成績頁
             </Link>
           </div>
 
@@ -117,9 +146,15 @@ export default async function TeacherDisplayPage() {
           </h1>
 
           <p className="text-slate-600 mt-3 text-xl">
-            這一頁已成功從 Supabase 讀取學生闖關資料。
+            這一頁會從 Supabase 讀取學生闖關資料。
           </p>
         </header>
+
+        {message && (
+          <section className="mb-6 bg-red-50 border-2 border-red-200 text-red-700 rounded-2xl p-4 font-black">
+            {message}
+          </section>
+        )}
 
         <section className="grid grid-cols-2 md:grid-cols-4 gap-5 mb-8">
           <div className="bg-white rounded-3xl shadow-lg p-6 text-center">
@@ -152,13 +187,27 @@ export default async function TeacherDisplayPage() {
         </section>
 
         <section className="bg-white rounded-3xl shadow-xl p-6 mb-8">
-          <h2 className="text-3xl font-black text-slate-800 mb-6">
-            🌈 全班彩虹橋進度
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <h2 className="text-3xl font-black text-slate-800">
+              🌈 全班彩虹橋進度
+            </h2>
 
-          {progressRows.length === 0 ? (
+            <button
+              onClick={fetchProgressData}
+              className="bg-purple-500 hover:bg-purple-600 text-white font-black px-5 py-3 rounded-2xl shadow"
+            >
+              重新整理資料
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="text-xl font-bold text-slate-600 p-8">
+              讀取 Supabase 資料中……
+            </div>
+          ) : progressRows.length === 0 ? (
             <div className="bg-red-50 text-red-700 rounded-2xl p-6 font-bold text-xl">
-              目前沒有讀到資料。請檢查 Supabase 資料表與 RLS policy。
+              目前沒有讀到資料。請檢查 Supabase 是否已有 game_progress
+              資料，或是否已建立 RLS select policy。
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -188,6 +237,8 @@ export default async function TeacherDisplayPage() {
                           className={
                             row.status === "已完成"
                               ? "text-green-600 font-black"
+                              : row.status === "尚未開始"
+                              ? "text-slate-500 font-black"
                               : "text-orange-500 font-black"
                           }
                         >
@@ -221,7 +272,7 @@ export default async function TeacherDisplayPage() {
                       <div className="bg-yellow-50 rounded-2xl p-3">
                         <p className="text-slate-500 font-bold">星星</p>
                         <p className="text-2xl">
-                          {"⭐".repeat(row.stars)}
+                          {row.stars > 0 ? "⭐".repeat(row.stars) : "—"}
                         </p>
                       </div>
 
@@ -245,31 +296,35 @@ export default async function TeacherDisplayPage() {
               🏆 小隊排行榜
             </h2>
 
-            <div className="space-y-4">
-              {teamRanking.map(([team, score], index) => (
-                <div
-                  key={team}
-                  className="flex items-center justify-between bg-yellow-50 rounded-2xl p-5"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="text-4xl">
-                      {index === 0 ? "🥇" : index === 1 ? "🥈" : "🥉"}
+            {teamRanking.length === 0 ? (
+              <p className="text-slate-500 font-bold">目前沒有小隊資料。</p>
+            ) : (
+              <div className="space-y-4">
+                {teamRanking.map(([team, score], index) => (
+                  <div
+                    key={team}
+                    className="flex items-center justify-between bg-yellow-50 rounded-2xl p-5"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="text-4xl">
+                        {index === 0 ? "🥇" : index === 1 ? "🥈" : "🥉"}
+                      </div>
+
+                      <div>
+                        <p className="text-2xl font-black text-slate-800">
+                          {team}
+                        </p>
+                        <p className="text-slate-500">Team Score</p>
+                      </div>
                     </div>
 
-                    <div>
-                      <p className="text-2xl font-black text-slate-800">
-                        {team}
-                      </p>
-                      <p className="text-slate-500">Team Score</p>
-                    </div>
+                    <p className="text-4xl font-black text-orange-500">
+                      {score}
+                    </p>
                   </div>
-
-                  <p className="text-4xl font-black text-orange-500">
-                    {score}
-                  </p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-3xl shadow-xl p-6">
