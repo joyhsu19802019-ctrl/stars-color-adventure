@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "../../../lib/supabaseClient";
 
@@ -65,88 +68,103 @@ function getAttitudePercent(row: AttitudeRow) {
   return Math.round((getAttitudeRawScore(row) / 25) * 100);
 }
 
-async function getSummaryData() {
-  const { data: gameData, error: gameError } = await supabase
-    .from("game_progress")
-    .select(
+export default function TeacherSummaryPage() {
+  const [rows, setRows] = useState<SummaryRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    fetchSummaryData();
+  }, []);
+
+  async function fetchSummaryData() {
+    setLoading(true);
+    setMessage("");
+
+    const { data: gameData, error: gameError } = await supabase
+      .from("game_progress")
+      .select(
+        `
+        id,
+        student_id,
+        score,
+        progress,
+        correct_count,
+        total_count,
+        stars,
+        status,
+        students (
+          student_name,
+          team_name
+        )
       `
-      id,
-      student_id,
-      score,
-      progress,
-      correct_count,
-      total_count,
-      stars,
-      status,
-      students (
-        student_name,
-        team_name
-      )
-    `
-    );
+      );
 
-  const { data: attitudeData, error: attitudeError } = await supabase
-    .from("attitude_scores")
-    .select(
+    const { data: attitudeData, error: attitudeError } = await supabase
+      .from("attitude_scores")
+      .select(
+        `
+        id,
+        student_id,
+        focus_score,
+        speaking_score,
+        cooperation_score,
+        effort_score,
+        completion_score
       `
-      id,
-      student_id,
-      focus_score,
-      speaking_score,
-      cooperation_score,
-      effort_score,
-      completion_score
-    `
-    );
+      );
 
-  if (gameError) {
-    console.error("Game progress error:", gameError.message);
-    return [];
+    if (gameError) {
+      console.error("Game progress error:", gameError.message);
+      setMessage("讀取闖關資料失敗，請檢查 Supabase RLS 或環境變數。");
+      setRows([]);
+      setLoading(false);
+      return;
+    }
+
+    if (attitudeError) {
+      console.error("Attitude scores error:", attitudeError.message);
+      setMessage("讀取態度資料失敗，請檢查 Supabase RLS 或環境變數。");
+      setRows([]);
+      setLoading(false);
+      return;
+    }
+
+    const attitudeMap = new Map<string, AttitudeRow>();
+
+    (attitudeData || []).forEach((row) => {
+      attitudeMap.set(row.student_id, row as AttitudeRow);
+    });
+
+    const summaryRows: SummaryRow[] = (gameData || []).map((gameRow) => {
+      const row = gameRow as GameProgressRow;
+      const student = getStudent(row);
+      const attitude = attitudeMap.get(row.student_id);
+
+      const gameScore = row.score;
+      const attitudeRawScore = attitude ? getAttitudeRawScore(attitude) : 0;
+      const attitudePercent = attitude ? getAttitudePercent(attitude) : 0;
+      const finalScore = Math.round(gameScore * 0.7 + attitudePercent * 0.3);
+
+      return {
+        studentId: row.student_id,
+        studentName: student?.student_name || "未命名學生",
+        teamName: student?.team_name || "No Team",
+        gameScore,
+        attitudeRawScore,
+        attitudePercent,
+        finalScore,
+        progress: row.progress,
+        correctCount: row.correct_count,
+        totalCount: row.total_count,
+        stars: row.stars,
+        status: row.status,
+      };
+    });
+
+    setRows(summaryRows.sort((a, b) => b.finalScore - a.finalScore));
+    setLoading(false);
   }
-
-  if (attitudeError) {
-    console.error("Attitude scores error:", attitudeError.message);
-    return [];
-  }
-
-  const attitudeMap = new Map<string, AttitudeRow>();
-
-  (attitudeData || []).forEach((row) => {
-    attitudeMap.set(row.student_id, row as AttitudeRow);
-  });
-
-  const summaryRows: SummaryRow[] = (gameData || []).map((gameRow) => {
-    const row = gameRow as GameProgressRow;
-    const student = getStudent(row);
-    const attitude = attitudeMap.get(row.student_id);
-
-    const gameScore = row.score;
-    const attitudeRawScore = attitude ? getAttitudeRawScore(attitude) : 0;
-    const attitudePercent = attitude ? getAttitudePercent(attitude) : 0;
-
-    const finalScore = Math.round(gameScore * 0.7 + attitudePercent * 0.3);
-
-    return {
-      studentId: row.student_id,
-      studentName: student?.student_name || "未命名學生",
-      teamName: student?.team_name || "No Team",
-      gameScore,
-      attitudeRawScore,
-      attitudePercent,
-      finalScore,
-      progress: row.progress,
-      correctCount: row.correct_count,
-      totalCount: row.total_count,
-      stars: row.stars,
-      status: row.status,
-    };
-  });
-
-  return summaryRows.sort((a, b) => b.finalScore - a.finalScore);
-}
-
-export default async function TeacherSummaryPage() {
-  const rows = await getSummaryData();
 
   const classAverage =
     rows.length === 0
@@ -167,6 +185,13 @@ export default async function TeacherSummaryPage() {
               className="bg-white hover:bg-slate-100 text-slate-700 font-bold px-5 py-3 rounded-full shadow"
             >
               回首頁
+            </Link>
+
+            <Link
+              href="/teacher/students"
+              className="bg-blue-500 hover:bg-blue-600 text-white font-bold px-5 py-3 rounded-full shadow"
+            >
+              學生名單管理
             </Link>
 
             <Link
@@ -197,6 +222,12 @@ export default async function TeacherSummaryPage() {
           </p>
         </header>
 
+        {message && (
+          <section className="mb-6 bg-red-50 border-2 border-red-200 text-red-700 rounded-2xl p-4 font-black">
+            {message}
+          </section>
+        )}
+
         <section className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
           <div className="bg-white rounded-3xl shadow-lg p-6 text-center">
             <p className="text-slate-500 font-bold text-lg">全班總平均</p>
@@ -221,11 +252,24 @@ export default async function TeacherSummaryPage() {
         </section>
 
         <section className="bg-white rounded-3xl shadow-xl p-6 overflow-x-auto">
-          <h2 className="text-3xl font-black text-slate-800 mb-6">
-            🏆 學生總成績排名
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <h2 className="text-3xl font-black text-slate-800">
+              🏆 學生總成績排名
+            </h2>
 
-          {rows.length === 0 ? (
+            <button
+              onClick={fetchSummaryData}
+              className="bg-orange-500 hover:bg-orange-600 text-white font-black px-5 py-3 rounded-2xl shadow"
+            >
+              重新整理資料
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="text-xl font-bold text-slate-600 p-8">
+              讀取 Supabase 資料中……
+            </div>
+          ) : rows.length === 0 ? (
             <div className="bg-red-50 text-red-700 rounded-2xl p-6 font-bold text-xl">
               目前沒有讀到資料。請確認 game_progress 與 attitude_scores 已有資料，並且 RLS 讀取權限已開啟。
             </div>
@@ -250,7 +294,13 @@ export default async function TeacherSummaryPage() {
                   <tr key={row.studentId} className="border-b border-slate-100">
                     <td className="p-4">
                       <span className="text-3xl">
-                        {index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : index + 1}
+                        {index === 0
+                          ? "🥇"
+                          : index === 1
+                          ? "🥈"
+                          : index === 2
+                          ? "🥉"
+                          : index + 1}
                       </span>
                     </td>
 
@@ -271,7 +321,7 @@ export default async function TeacherSummaryPage() {
                     </td>
 
                     <td className="p-4 text-center">
-                      <span className="inline-flex items-center justify-center w-16 h-14 rounded-full bg-yellow-100 text-yellow-700 text-xl font-black">
+                      <span className="inline-flex items-center justify-center w-20 h-14 rounded-full bg-yellow-100 text-yellow-700 text-xl font-black">
                         {row.attitudeRawScore}/25
                       </span>
                     </td>
@@ -293,6 +343,8 @@ export default async function TeacherSummaryPage() {
                         className={
                           row.status === "已完成"
                             ? "font-black text-green-600"
+                            : row.status === "尚未開始"
+                            ? "font-black text-slate-500"
                             : "font-black text-orange-500"
                         }
                       >
@@ -301,73 +353,13 @@ export default async function TeacherSummaryPage() {
                     </td>
 
                     <td className="p-4 text-center text-2xl">
-                      {"⭐".repeat(row.stars)}
+                      {row.stars > 0 ? "⭐".repeat(row.stars) : "—"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
-        </section>
-
-        <section className="mt-8 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-3xl shadow-xl p-6">
-            <h2 className="text-3xl font-black text-slate-800 mb-5">
-              🧮 計算方式
-            </h2>
-
-            <div className="space-y-4 text-slate-700 text-lg">
-              <div className="bg-blue-50 rounded-2xl p-4">
-                <p className="font-black text-blue-700">
-                  闖關分數 = 彩虹橋遊戲得分
-                </p>
-                <p className="mt-1">目前第一關滿分為 60 分。</p>
-              </div>
-
-              <div className="bg-green-50 rounded-2xl p-4">
-                <p className="font-black text-green-700">
-                  態度百分制 = 態度原始分 ÷ 25 × 100
-                </p>
-                <p className="mt-1">例如：23 ÷ 25 × 100 = 92 分。</p>
-              </div>
-
-              <div className="bg-pink-50 rounded-2xl p-4">
-                <p className="font-black text-pink-700">
-                  總分 = 闖關分數 × 70% + 態度百分制 × 30%
-                </p>
-                <p className="mt-1">系統會自動排序，方便老師快速查看。</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-3xl shadow-xl p-6">
-            <h2 className="text-3xl font-black text-slate-800 mb-5">
-              🌟 教學使用建議
-            </h2>
-
-            <div className="space-y-4 text-slate-700 text-lg">
-              <div className="bg-yellow-50 rounded-2xl p-4">
-                <p className="font-black text-yellow-700">投影展示</p>
-                <p className="mt-1">
-                  建議展示總排名時以小隊、星星、完成率為主，避免過度強調個別低分。
-                </p>
-              </div>
-
-              <div className="bg-purple-50 rounded-2xl p-4">
-                <p className="font-black text-purple-700">課後檢核</p>
-                <p className="mt-1">
-                  老師可依照總分與態度分數，判斷哪些學生需要更多練習或鼓勵。
-                </p>
-              </div>
-
-              <div className="bg-green-50 rounded-2xl p-4">
-                <p className="font-black text-green-700">素養導向</p>
-                <p className="mt-1">
-                  結合英文單字、實驗觀察、小組合作與學習態度，形成完整評量。
-                </p>
-              </div>
-            </div>
-          </div>
         </section>
       </div>
     </main>
